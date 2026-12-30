@@ -140,6 +140,8 @@ struct PaletteCommand: Identifiable {
                                keywords: "blocks relates evidence dependency") { $0.taskAddingLink = task },
                 PaletteCommand(id: "task-attach-file", title: String(localized: "Attach File to \(id)…"), symbol: "paperclip", shortcut: "⇧⌘A",
                                keywords: "attachment upload add file") { $0.chooseAttachments(for: task) },
+                PaletteCommand(id: "task-team-split", title: String(localized: "Split \(id) into Team Tasks…"), symbol: "sparkles",
+                               shortcut: "⌥⌘S", keywords: "assistant ai frontend backend qa ux break down") { $0.beginTeamSplit(for: task) },
                 PaletteCommand(id: "task-done", title: String(localized: "Mark \(id) as Done"), symbol: "checkmark.circle", shortcut: "⌘↩",
                                keywords: "complete finish close") { $0.setStatus(.done, of: task) },
                 PaletteCommand(id: "task-pin", title: model.isPinned(.task, task.id, in: task.projectId)

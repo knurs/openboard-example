@@ -121,6 +121,12 @@ struct ContentView: View {
             NewTaskSheet(model: model, draft: draft)
         }
         .sheet(item: Binding(
+            get: { model.teamSplit },
+            set: { if $0 == nil { model.closeTeamSplit() } }
+        )) { _ in
+            TeamSplitSheet(model: model)
+        }
+        .sheet(item: Binding(
             get: { model.taskAddingLink.map(LinkedTask.init) },
             set: { model.taskAddingLink = $0?.task }
         )) { linked in

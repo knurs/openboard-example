@@ -45,6 +45,10 @@ let package = Package(
                 .defaultIsolation(MainActor.self),
                 // Smaller code; SwiftUI does the heavy drawing, so the app's own code isn't hot.
                 .unsafeFlags([releaseOptimization], .when(configuration: .release)),
+            ],
+            linkerSettings: [
+                // The assistant's on-device model exists from macOS 26; the app still opens on 15.
+                .unsafeFlags(["-Xlinker", "-weak_framework", "-Xlinker", "FoundationModels"], .when(platforms: [.macOS])),
             ]
         ),
         .testTarget(name: "OpenBoardTests", dependencies: ["OpenBoard"]),

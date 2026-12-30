@@ -22,14 +22,14 @@ in any app; every ❌ below is an absent feature, not a broken one.
 
 ## Summary
 
-Counts generated mechanically from the tables below (150 feature rows; a cell's first
+Counts generated mechanically from the tables below (151 feature rows; a cell's first
 symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
-| macOS | 113 | 17 | 20 | 150 |
-| Windows | 112 | 22 | 16 | 150 |
-| Linux | 39 | 57 | 54 | 150 |
+| macOS | 114 | 17 | 20 | 151 |
+| Windows | 112 | 22 | 17 | 151 |
+| Linux | 39 | 57 | 55 | 151 |
 
 Headline gaps:
 
@@ -125,6 +125,7 @@ Headline gaps:
 | Ask before discarding unsaved edits in the sheet | ❌ Cancel and Esc discard at once | ✅ Save / Discard / Cancel on Cancel, Esc, or an outside click | ❌ Cancel and Esc close the create dialog at once |
 | New tasks take the board's filters (module, label, type, priority) | ✅ sheet and inline field; Home's quick add takes its type and priority filters | ✅ sheet and inline field | ❌ a task added under a filter can drop out of view |
 | "Create more" (keep entering tasks) | ✅ | ✅ | ❌ |
+| Assistant: split a work item into team tasks (UX, FE, BE, QA…) on the device | ✅ ⌥⌘S, card menu, ⌘K; macOS 26 with Apple Intelligence, the on-device model only; proposals to keep or edit before adding | ❌ | ❌ |
 | Copy task ID | ✅ panel, menus (⌥⌘C for full commit hash) | ✅ panel and card menu | ✅ click the ID in the panel or use the card and row context menus |
 | Delete task with optional confirmation | ✅ setting "Ask before deleting" | ✅ same setting | ◐ always confirms; no setting |
 

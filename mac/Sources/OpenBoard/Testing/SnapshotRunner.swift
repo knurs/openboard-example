@@ -149,6 +149,7 @@ enum SnapshotRunner {
             } dismiss: {
                 model.taskDraft = nil
             } name: { "new-work-item-\($0)" }
+            await captureTeamSplit(model: model, window: window, output: output)
             await captureSheets(window: window, output: output) {
                 model.projectBeingEdited = project
             } dismiss: {
@@ -1554,6 +1555,43 @@ enum SnapshotRunner {
         model.isSearching = page.searches
         model.selectedTaskID = page.selectsTask ? firstInProgressTask(in: model)?.id : nil
         model.dragging = page.dragsTask ? sampleDrag(in: model) : nil
+    }
+
+    /// Split into Team Tasks with a set answer, so the shot doesn't wait for (or depend on) the
+    /// on-device model. Logs an `ASSISTANT` line and saves `team-split-light/dark.png`.
+    private static func captureTeamSplit(model: AppModel, window: NSWindow, output: URL) async {
+        guard let source = firstInProgressTask(in: model) else { return log("ASSISTANT no work item in progress") }
+        let answer = #"""
+        {"cards": [
+          {"team": "UX", "title": "Design the reminder settings", "checks": ["Clear wording for snooze", "Works with large text"]},
+          {"team": "FE", "title": "Build the reminder screen", "checks": ["Shows the next reminder", "Snooze for one day"]},
+          {"team": "BE", "title": "Schedule reminders in every time zone", "checks": ["Daylight saving keeps the hour"]},
+          {"team": "QA", "title": "Test reminders on real devices", "checks": ["Offline, then back online", "After a restart"]}
+        ]}
+        """#
+        let labels = model.labels(forProject: source.projectId)
+        guard let proposals = try? TeamSplit.proposals(fromJSON: answer, source: source, sourceID: model.identifier(of: source), labels: labels)
+        else { return log("ASSISTANT answer couldn't be read") }
+        await captureSheets(window: window, output: output) {
+            model.teamSplit = TeamSplitSession(sourceID: source.id)
+            model.showTeamSplit(.success(proposals))
+        } dismiss: {
+            model.closeTeamSplit()
+        } name: { "team-split-\($0)" }
+        model.isSearching = true
+        model.teamSplit = TeamSplitSession(sourceID: source.id)
+        log("ASSISTANT \(proposals.count) cards, one thing open: \(!model.isSearching), on-device model: \(LocalAssistant.status)")
+        model.closeTeamSplit()
+        // With Apple Intelligence on this Mac, ask the real model once, for its answer and the time it takes.
+        guard LocalAssistant.isReady else { return log("ASSISTANT live: skipped, the on-device model isn't available") }
+        let start = Date()
+        do {
+            let json = try await LocalAssistant.splitIntoTeams(title: source.title, notes: source.notes)
+            let live = try TeamSplit.proposals(fromJSON: json, source: source, sourceID: model.identifier(of: source), labels: labels)
+            log("ASSISTANT live: \(live.count) cards in \(String(format: "%.1f", Date().timeIntervalSince(start))) s: \(live.map(\.title).joined(separator: " | "))")
+        } catch {
+            log("FAIL ASSISTANT live: \(error.localizedDescription)")
+        }
     }
 
     private static func captureSheets(

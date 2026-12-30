@@ -237,6 +237,10 @@ struct TaskMenu: View {
         Button("Add Link…") {
             model.taskAddingLink = task
         }
+        Button("Split into Team Tasks…") {
+            model.selectedTaskID = task.id
+            model.beginTeamSplit(for: task)
+        }
         Divider()
         if task.agentSession.holds {
             Button("Release from \(task.agent)") { model.releaseTask(task) }

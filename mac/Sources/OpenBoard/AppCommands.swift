@@ -241,6 +241,9 @@ struct AppCommands: Commands {
             Button("Attach File…") { if let model, let selectedTask { model.chooseAttachments(for: selectedTask) } }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(selectedTask == nil)
+            Button("Split into Team Tasks…") { if let model, let selectedTask { model.beginTeamSplit(for: selectedTask) } }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(selectedTask == nil)
             Divider()
             Button("Move to Next Lane") { moveSelectedTask(by: 1) }
                 .keyboardShortcut("]")

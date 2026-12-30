@@ -25,8 +25,8 @@ native app to read, build, and learn from. It is based on
 [OpenBoard](https://github.com/igorsyrbu/openboard) 0.3.0 by Igor Syrbu and its contributors (MIT).
 The app's design and most of its code are theirs; the changes made here are:
 
-- Long lane and module names are cut off inside the task panel, instead of pushing the panel over
-  the board.
+- The features listed under [New features](#new-features): an on-device AI assistant that splits a
+  work item into team tasks, and long names that fit in the task panel.
 - `mac/tools/demo.sh` opens the app on an empty project of its own, for screen recordings and trying
   things out.
 - [CLAUDE.md](CLAUDE.md) sets how AI agents work in this repository.
@@ -36,6 +36,18 @@ The download links below lead to the original project's releases. To get the cha
 
 No accounts, no cloud, no seats. Your data stays on your computer, in a database with your attached
 files beside it, and you can export the board as JSON whenever you like.
+
+## New features
+
+- **AI assistant: Split into Team Tasks** (Mac, macOS 26 with Apple Intelligence). Select a work
+  item and press ⌥⌘S, or pick Split into Team Tasks… from its menu or ⌘K. The assistant proposes a
+  card for each team with a part in it (UX, FE, BE, QA, and DevOps, Security, or Legal when needed),
+  each with acceptance criteria, its team's label when the project has one, and the item's lane,
+  module, and priority. Keep,
+  rename, or leave out cards; nothing is added until you choose Add. It runs on Apple's on-device
+  model, so nothing about your projects leaves your Mac.
+- **Long names fit.** Long lane, module, and label names are cut off inside the task panel and the
+  work item form, instead of pushing the panel over the board.
 
 ## Features
 

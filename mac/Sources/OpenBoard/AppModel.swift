@@ -203,6 +203,12 @@ final class AppModel {
     var taskAddingLink: TaskItem? {
         didSet { if taskAddingLink != nil { opened(.addLink) } }
     }
+    /// The assistant's Split into Team Tasks, open in a sheet (`AppModel+Assistant.swift`).
+    var teamSplit: TeamSplitSession? {
+        didSet { if teamSplit != nil { opened(.teamSplit) } }
+    }
+    /// The model's run for `teamSplit`, cancelled when the sheet closes.
+    @ObservationIgnored var teamSplitWork: Task<Void, Never>?
     /// The project being set up on the sidebar's New Project page. Saved only by Create.
     var projectDraft: Project?
     /// Whether the key on the New Project page was typed rather than suggested from the name.
@@ -629,7 +635,7 @@ final class AppModel {
     enum Presentation {
         case commit, search, newTask, addLink, themeEditor, iconEditor, manageProjects, archive, projectSettings
         case projectDeletion, labelDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
-        case connectorQuestion
+        case connectorQuestion, teamSplit
     }
 
     @ObservationIgnored private var isClosingPresentations = false
@@ -658,6 +664,7 @@ final class AppModel {
         if kept != .newModule { isCreatingModule = false }
         if kept != .projectList { isShowingProjectList = false }
         if kept != .connectorQuestion { connectorAsking = nil }
+        if kept != .teamSplit, teamSplit != nil { closeTeamSplit() }
     }
 
     /// Something is open over the window (a sheet, a prompt, search), so a question waits its turn
@@ -667,7 +674,7 @@ final class AppModel {
             || iconEditorProjectID != nil || isManagingProjects || archiveProjectID != nil || projectBeingEdited != nil
             || projectPendingDeletion != nil || labelPendingDeletion != nil || laneBeingRenamed != nil || lanePendingDeletion != nil
             || taskPendingDeletion != nil || moduleBeingEdited != nil || isCreatingModule || isShowingProjectList
-            || connectorAsking != nil || errorMessage != nil
+            || connectorAsking != nil || teamSplit != nil || errorMessage != nil
     }
 
     /// Runs a store call. A failure is shown to the user (`errorMessage`) and returns nil, so callers
