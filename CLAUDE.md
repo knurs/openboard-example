@@ -10,7 +10,7 @@ that process: they work inside the scope they are given.
 - Commits carry the maintainer's authorship, without AI co-author lines.
 - This app is based on OpenBoard by Igor Syrbu. Keep `LICENSE` and the credit in `README.md`.
 - Never commit personal boards, exports, or anything from the real store. Record and test with
-  `tools/demo.sh` or a store in `/tmp`.
+  `mac/tools/demo.sh` or a store in `/tmp`.
 
 The code map, build steps, and rules are in AGENTS.md:
 

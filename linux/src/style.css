@@ -16,7 +16,8 @@ popover > contents, popover > arrow { background-color: @card_bg; color: @page_f
 .ob-small { font-size: 11px; }
 
 .ob-page { background: linear-gradient(135deg, @page_a, @page_bg, @page_c); color: @page_fg; border-radius: 12px; margin: 8px 8px 8px 0; }
-.ob-page.ob-full { margin-left: 8px; }
+.ob-page:dir(rtl) { margin: 8px 0 8px 8px; }
+.ob-page.ob-full { margin: 8px; }
 .ob-page-head { padding: 12px 18px; border-bottom: 1px solid @border; }
 .ob-title { font-weight: 700; font-size: 16px; }
 .ob-h1 { font-weight: 700; font-size: 26px; }
@@ -40,6 +41,7 @@ popover > contents, popover > arrow { background-color: @card_bg; color: @page_f
 
 .ob-chip { border: 1px solid @border; border-radius: 5px; padding: 1px 6px; font-size: 11px; font-weight: 500; min-height: 18px; }
 .ob-chip.ob-overdue { color: #ff453a; }
+.ob-chip.ob-blocked { color: #ff9f0a; }
 
 button.ob-bare, menubutton.ob-bare > button {
   background: none; border: none; box-shadow: none; outline-offset: -2px;
@@ -61,12 +63,20 @@ entry.ob-plain, textview.ob-plain, textview.ob-plain > text {
 }
 entry.ob-plain:focus-within { background: alpha(currentColor, 0.07); border-radius: 6px; }
 textview.ob-notes { padding: 6px; border-radius: 8px; background: alpha(currentColor, 0.05); }
+.ob-attachments { border: 1px dashed transparent; border-radius: 8px; padding: 4px; margin: 0 -4px; }
+.ob-attachments.ob-drop { border-color: @accent; background: alpha(@accent, 0.12); }
+.ob-attachment { padding: 5px 6px; border-radius: 7px; background: alpha(currentColor, 0.05); }
+.ob-attachment:hover { background: alpha(currentColor, 0.09); }
+.ob-attachment.ob-missing { opacity: 0.78; }
+.ob-thumb { min-width: 32px; min-height: 32px; border-radius: 5px; background: alpha(currentColor, 0.08); }
+.ob-missing-text { color: #ff453a; }
 progressbar > trough, progressbar > trough > progress { min-height: 5px; border-radius: 3px; }
 progressbar > trough > progress { background: @accent; }
 progressbar > trough { background: alpha(currentColor, 0.12); }
 
 /* The window buttons as on the Mac: three small colored dots. */
 windowcontrols.ob-lights { margin: 6px 0 0 6px; }
+windowcontrols.ob-lights:dir(rtl) { margin: 6px 6px 0 0; }
 windowcontrols.ob-lights > button {
   min-width: 12px; min-height: 12px; padding: 0; margin: 0 4px; border-radius: 9999px;
   border: none; box-shadow: none; background: alpha(currentColor, 0.25);

@@ -7,8 +7,9 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use gtk4 as gtk;
-use openboard_core::{Lane, PinKind, Priority, Project, TaskItem, TaskStatus};
+use openboard_core::{AgentSession, Lane, PinKind, Priority, Project, SwimlaneMove, TaskItem, TaskStatus};
 
+use crate::l10n::{self, plural, tr};
 use crate::ui::{self, Glyph, Item, Rgb};
 use crate::{A, Filter, State, View, dialogs};
 
@@ -25,28 +26,28 @@ pub fn build(app: &A) {
     match (s.view, project) {
         (View::Home, _) => page.append(&home(app, &s)),
         (_, None) => page.append(&welcome(app)),
-        (View::Overview, Some(p)) => shell(&page, app, p, "grid", "Overview", None, overview(&s)),
+        (View::Overview, Some(p)) => shell(&page, app, p, "grid", tr!("Overview"), None, overview(&s)),
         (View::Items, Some(p)) => {
             let body = if s.list { list(app, &s, p) } else { board(app, &s, p) };
-            shell(&page, app, p, "layers", "Work items", Some(items_bar(app, &s)), body)
+            shell(&page, app, p, "layers", tr!("Work items"), Some(items_bar(app, &s)), body)
         }
         (View::Modules, Some(p)) => {
             let a = app.clone();
-            let add = ui::text_button("New module", "pill primary", move || {
+            let add = ui::text_button(tr!("New module"), "pill primary", move || {
                 let b = a.clone();
-                dialogs::prompt(&a, "New module", "", move |name| {
+                dialogs::prompt(&a, tr!("New module"), "", move |name| {
                     let pid = b.st.borrow().pid.clone();
                     b.act(b.store.create_module(pid, name, String::new()));
                 });
             });
-            let bar = bar("cube", "Modules", s.modules.len(), vec![add.upcast()]);
-            shell(&page, app, p, "cube", "Modules", Some(bar), modules(app, &s))
+            let bar = bar("cube", tr!("Modules"), s.modules.len(), vec![add.upcast()]);
+            shell(&page, app, p, "cube", tr!("Modules"), Some(bar), modules(app, &s))
         }
         (View::Labels, Some(p)) => {
             let a = app.clone();
-            let add = ui::text_button("New label", "pill primary", move || {
+            let add = ui::text_button(tr!("New label"), "pill primary", move || {
                 let b = a.clone();
-                dialogs::prompt(&a, "New label", "", move |name| {
+                dialogs::prompt(&a, tr!("New label"), "", move |name| {
                     let (pid, count) = {
                         let s = b.st.borrow();
                         (s.pid.clone(), s.labels.len())
@@ -54,10 +55,10 @@ pub fn build(app: &A) {
                     b.act(b.store.create_label(pid, name, ui::TOKENS[count % ui::TOKENS.len()].into()));
                 });
             });
-            let bar = bar("tag", "Labels", s.labels.len(), vec![add.upcast()]);
-            shell(&page, app, p, "tag", "Labels", Some(bar), labels(app, &s))
+            let bar = bar("tag", tr!("Labels"), s.labels.len(), vec![add.upcast()]);
+            shell(&page, app, p, "tag", tr!("Labels"), Some(bar), labels(app, &s))
         }
-        (View::Archived, Some(p)) => shell(&page, app, p, "archive", "Archived", None, archived(app, p)),
+        (View::Archived, Some(p)) => shell(&page, app, p, "archive", tr!("Archived"), None, archived(app, p)),
     }
     app.page.append(&page);
 }
@@ -78,7 +79,7 @@ fn shell(
     let tile = gtk::Button::new();
     tile.set_child(Some(&ui::project_tile(project, 24)));
     tile.add_css_class("ob-bare");
-    tile.set_tooltip_text(Some("Change Icon…"));
+    tile.set_tooltip_text(Some(tr!("Change Icon…")));
     let (a, p) = (app.clone(), project.clone());
     tile.connect_clicked(move |tile| dialogs::change_icon(&a, tile, gtk::PositionType::Bottom, &p));
     head.append(&tile);
@@ -89,7 +90,7 @@ fn shell(
     head.append(&ui::icon(icon));
     head.append(&ui::lbl(title, "dim"));
     head.append(&ui::spacer());
-    head.append(&ui::menu_button(&ui::icon("dots"), "Project", dialogs::project_items(app, project)));
+    head.append(&ui::menu_button(&ui::icon("dots"), tr!("Project"), dialogs::project_items(app, project)));
     page.append(&head);
     if let Some(toolbar) = toolbar {
         page.append(&toolbar);
@@ -168,6 +169,23 @@ fn chips(s: &State, task: &TaskItem) -> Vec<(gtk::Box, i32)> {
         let class = if is_overdue(task, &ui::today()) { "overdue" } else { "" };
         chips.push(ui::chip(Some(ui::glyph(Glyph::Icon("calendar"), 12)), &ui::due_text(due), class));
     }
+    if s.blocked.contains(&task.id) {
+        let (chip, width) = ui::chip(Some(ui::glyph(Glyph::Icon("alert"), 12)), tr!("Blocked"), "blocked");
+        chip.set_tooltip_text(Some(tr!("Waiting for an unfinished work item")));
+        chips.push((chip, width));
+    }
+    if task.agent_session.holds() {
+        let blocked = task.agent_session == AgentSession::Blocked;
+        let icon = if blocked { "alert" } else { "spark" };
+        let (chip, width) =
+            ui::chip(Some(ui::glyph(Glyph::Icon(icon), 12)), &task.agent, if blocked { "blocked" } else { "" });
+        chip.set_tooltip_text(Some(&if blocked {
+            tr!("Held by {0}, blocked", task.agent)
+        } else {
+            tr!("Held by {0}", task.agent)
+        }));
+        chips.push((chip, width));
+    }
     chips
 }
 
@@ -178,27 +196,39 @@ fn task_items(app: &A, task: &TaskItem) -> Vec<Item> {
     for lane in s.lanes.iter().filter(|l| l.id != task.lane_id) {
         let (a, id, lane_id) = (app.clone(), task.id.clone(), lane.id.clone());
         let end = s.tasks.iter().filter(|t| t.lane_id == lane.id).count() as u32;
-        items.push(ui::item(&format!("Move to {}", lane.name), move || {
+        items.push(ui::item(&tr!("Move to {0}", lane.name), move || {
             a.act(a.store.move_task(id.clone(), lane_id.clone(), end));
         }));
     }
+    if let Some(project) = s.projects.iter().find(|p| p.id == task.project_id) {
+        let id = task_id(&project.key, task);
+        let clipboard = app.win.clipboard();
+        items.push(ui::item(tr!("Copy task ID"), move || clipboard.set_text(&id)));
+    }
     let pinned = s.pins.iter().any(|p| p.kind == PinKind::Task && p.item_id == task.id);
     let (a, id) = (app.clone(), task.id.clone());
-    items.push(ui::item(if pinned { "Unpin" } else { "Pin to sidebar" }, move || {
+    items.push(ui::item(if pinned { tr!("Unpin") } else { tr!("Pin to sidebar") }, move || {
         a.toggle_pin(PinKind::Task, &id, pinned)
     }));
+    if task.agent_session.holds() {
+        let (a, id, agent) = (app.clone(), task.id.clone(), task.agent.clone());
+        items.push(ui::item(&tr!("Release from {0}", task.agent), move || {
+            // Only the claim shown here: if another agent took it over since, nothing changes.
+            a.act(a.store.release_task(id.clone(), Some(agent.clone()), None));
+        }));
+    }
     let (a, id) = (app.clone(), task.id.clone());
-    items.push(ui::item("Archive", move || {
+    items.push(ui::item(tr!("Archive"), move || {
         a.act(a.store.archive_task(id.clone()));
     }));
     let (a, id, title) = (app.clone(), task.id.clone(), task.title.clone());
-    items.push(ui::item("Delete…", move || {
+    items.push(ui::item(tr!("Delete…"), move || {
         let (b, id) = (a.clone(), id.clone());
         dialogs::confirm(
             &a,
-            &format!("Delete “{title}”?"),
-            "This can't be undone. Archive keeps it instead.",
-            "Delete",
+            &tr!("Delete “{0}”?", title),
+            tr!("This can't be undone. Archive keeps it instead."),
+            tr!("Delete"),
             move || {
                 b.act(b.store.delete_task(id.clone()));
             },
@@ -207,11 +237,18 @@ fn task_items(app: &A, task: &TaskItem) -> Vec<Item> {
     items
 }
 
-fn task_id(key: &str, task: &TaskItem) -> String {
+pub(crate) fn task_id(key: &str, task: &TaskItem) -> String {
     format!("{key}-{}", task.number)
 }
 
-fn card(app: &A, s: &State, key: &str, task: &TaskItem) -> gtk::Box {
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "OpenBoardCardDrag")]
+struct CardDrag {
+    id: String,
+    source: Option<SwimlaneMove>,
+}
+
+fn card(app: &A, s: &State, key: &str, task: &TaskItem, row: Option<&SwimlaneMove>) -> gtk::Box {
     let card = ui::tab_stop(gtk::Orientation::Vertical, 7);
     card.add_css_class("ob-card");
     if s.selected.as_ref() == Some(&task.id) {
@@ -234,15 +271,19 @@ fn card(app: &A, s: &State, key: &str, task: &TaskItem) -> gtk::Box {
 
     let (a, id) = (app.clone(), task.id.clone());
     ui::on_click(&card, move || a.select(Some(id.clone())));
-    let (a, t, target) = (app.clone(), task.clone(), card.clone());
-    ui::on_right_click(&card, move |x, y| ui::context_menu(&target, x, y, task_items(&a, &t)));
+    let (a, t, target) = (app.clone(), task.clone(), card.downgrade());
+    ui::on_right_click(&card, move |x, y| {
+        if let Some(target) = target.upgrade() {
+            ui::context_menu(&target, x, y, task_items(&a, &t));
+        }
+    });
 
     let drag = gtk::DragSource::new();
     drag.set_actions(gdk::DragAction::MOVE);
-    drag.set_content(Some(&gdk::ContentProvider::for_value(&task.id.to_value())));
-    let source = card.clone();
+    let payload = CardDrag { id: task.id.clone(), source: row.cloned() };
+    drag.set_content(Some(&gdk::ContentProvider::for_value(&payload.to_value())));
     drag.connect_drag_begin(move |drag, _| {
-        drag.set_icon(Some(&gtk::WidgetPaintable::new(Some(&source))), 20, 20);
+        drag.set_icon(Some(&gtk::WidgetPaintable::new(drag.widget().as_ref())), 20, 20);
     });
     card.add_controller(drag);
     card
@@ -251,26 +292,26 @@ fn card(app: &A, s: &State, key: &str, task: &TaskItem) -> gtk::Box {
 fn lane_items(app: &A, s: &State, lane: &Lane) -> Vec<Item> {
     let mut items = Vec::new();
     let (a, id, name) = (app.clone(), lane.id.clone(), lane.name.clone());
-    items.push(ui::item("Rename…", move || {
+    items.push(ui::item(tr!("Rename…"), move || {
         let (b, id) = (a.clone(), id.clone());
-        dialogs::prompt(&a, "Rename lane", &name, move |name| {
+        dialogs::prompt(&a, tr!("Rename lane"), &name, move |name| {
             b.act(b.store.rename_lane(id.clone(), name));
         });
     }));
     // The backlog keeps its type and its place as the first column.
     if lane.status != TaskStatus::Backlog {
         for (status, title) in
-            [(TaskStatus::Todo, "To Do"), (TaskStatus::Doing, "In Progress"), (TaskStatus::Done, "Done")]
+            [(TaskStatus::Todo, tr!("To Do")), (TaskStatus::Doing, tr!("In Progress")), (TaskStatus::Done, tr!("Done"))]
         {
             if status != lane.status {
                 let (a, id) = (app.clone(), lane.id.clone());
-                items.push(ui::item(&format!("Type: {title}"), move || {
+                items.push(ui::item(&tr!("Type: {0}", title), move || {
                     a.act(a.store.set_lane_status(id.clone(), status));
                 }));
             }
         }
         let at = s.lanes.iter().position(|l| l.id == lane.id).unwrap_or(0);
-        for (title, to) in [("Move left", at.wrapping_sub(1)), ("Move right", at + 1)] {
+        for (title, to) in l10n::left_and_right(at) {
             if (1..s.lanes.len()).contains(&to) {
                 let (a, id) = (app.clone(), lane.id.clone());
                 items.push(ui::item(title, move || {
@@ -280,9 +321,9 @@ fn lane_items(app: &A, s: &State, lane: &Lane) -> Vec<Item> {
         }
     }
     let a = app.clone();
-    items.push(ui::item("New lane…", move || {
+    items.push(ui::item(tr!("New lane…"), move || {
         let b = a.clone();
-        dialogs::prompt(&a, "New lane", "", move |name| {
+        dialogs::prompt(&a, tr!("New lane"), "", move |name| {
             let pid = b.st.borrow().pid.clone();
             b.act(b.store.create_lane(pid, name, TaskStatus::Todo));
         });
@@ -290,13 +331,13 @@ fn lane_items(app: &A, s: &State, lane: &Lane) -> Vec<Item> {
     if lane.status != TaskStatus::Backlog {
         let (a, id, name) = (app.clone(), lane.id.clone(), lane.name.clone());
         let backlog = s.lanes.iter().find(|l| l.status == TaskStatus::Backlog).map(|l| l.id.clone());
-        items.push(ui::item("Delete…", move || {
+        items.push(ui::item(tr!("Delete…"), move || {
             let (b, id, backlog) = (a.clone(), id.clone(), backlog.clone());
             dialogs::confirm(
                 &a,
-                &format!("Delete the lane “{name}”?"),
-                "Its work items move to the backlog.",
-                "Delete",
+                &tr!("Delete the lane “{0}”?", name),
+                tr!("Its work items move to the backlog."),
+                tr!("Delete"),
                 move || {
                     if let Some(backlog) = &backlog {
                         b.act(b.store.delete_lane(id.clone(), backlog.clone()));
@@ -314,21 +355,16 @@ fn column(app: &A, s: &State, key: &str, lane: &Lane) -> gtk::Box {
     column.set_size_request(304, -1);
     let visible = shown(s, lane);
 
-    let cards = ui::vbox(8);
-    let widgets: Rc<Vec<(String, gtk::Box)>> =
-        Rc::new(visible.iter().map(|task| (task.id.clone(), card(app, s, key, task))).collect());
-    for (_, widget) in widgets.iter() {
-        cards.append(widget);
-    }
+    let cards = lane_cards(app, s, key, lane, &visible, &column, None);
 
     // "New task" turns into a field in place; Return adds the item, leaving the field puts the row back.
     let at_top = Rc::new(Cell::new(false));
     let stack = gtk::Stack::new();
     let entry = gtk::Entry::new();
-    entry.set_placeholder_text(Some("Task title"));
+    entry.set_placeholder_text(Some(tr!("Task title")));
     let add_row = ui::hbox(8);
     add_row.append(&ui::icon("plus"));
-    add_row.append(&ui::lbl("New task", ""));
+    add_row.append(&ui::lbl(tr!("New task"), ""));
     let start = {
         let (stack, entry, at_top) = (stack.clone(), entry.clone(), at_top.clone());
         Rc::new(move |top: bool| {
@@ -355,14 +391,7 @@ fn column(app: &A, s: &State, key: &str, lane: &Lane) -> gtk::Box {
     entry.add_controller(focus);
     cards.append(&stack);
 
-    let head = ui::hbox(8);
-    head.set_margin_start(6);
-    head.append(&ui::glyph(Glyph::Status(lane.status), 16));
-    head.append(&ui::lbl(&lane.name, "strong"));
-    head.append(&ui::lbl(&visible.len().to_string(), "count"));
-    head.append(&ui::spacer());
-    head.append(&ui::button(&ui::icon("plus"), "bare", "New task at the top", move || start(true)));
-    head.append(&ui::menu_button(&ui::icon("dots"), "Lane", lane_items(app, s, lane)));
+    let head = lane_header(app, s, lane, visible.len(), move || start(true));
     column.append(&head);
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
@@ -372,11 +401,42 @@ fn column(app: &A, s: &State, key: &str, lane: &Lane) -> gtk::Box {
         .build();
     column.append(&scroller);
 
+    column
+}
+
+fn lane_header(app: &A, s: &State, lane: &Lane, count: usize, add: impl Fn() + 'static) -> gtk::Box {
+    let head = ui::hbox(8);
+    head.set_margin_start(6);
+    head.append(&ui::glyph(Glyph::Status(lane.status), 16));
+    head.append(&ui::lbl(&lane.name, "strong"));
+    head.append(&ui::lbl(&count.to_string(), "count"));
+    head.append(&ui::spacer());
+    head.append(&ui::button(&ui::icon("plus"), "bare", tr!("New task"), add));
+    head.append(&ui::menu_button(&ui::icon("dots"), tr!("Lane"), lane_items(app, s, lane)));
+    head
+}
+
+fn lane_cards(
+    app: &A,
+    s: &State,
+    key: &str,
+    lane: &Lane,
+    visible: &[&TaskItem],
+    column: &gtk::Box,
+    row: Option<SwimlaneMove>,
+) -> gtk::Box {
+    let cards = ui::vbox(8);
+    let widgets: Vec<_> = visible.iter().map(|task| (task.id.clone(), card(app, s, key, task, row.as_ref()))).collect();
+    for (_, widget) in &widgets {
+        cards.append(widget);
+    }
+
     // A card dropped on the lane lands before the first card whose middle is below the pointer.
-    let drop = gtk::DropTarget::new(glib::types::Type::STRING, gdk::DragAction::MOVE);
-    let (a, lane_id, target) = (app.clone(), lane.id.clone(), column.clone());
-    drop.connect_drop(move |_, value, _, y| {
-        let Ok(id) = value.get::<String>() else { return false };
+    let drop = gtk::DropTarget::new(CardDrag::static_type(), gdk::DragAction::MOVE);
+    let (a, lane_id) = (app.clone(), lane.id.clone());
+    drop.connect_drop(move |drop, value, _, y| {
+        let Some(target) = drop.widget() else { return false };
+        let Ok(CardDrag { id, source }) = value.get::<CardDrag>() else { return false };
         let others: Vec<&(String, gtk::Box)> = widgets.iter().filter(|(other, _)| *other != id).collect();
         let above = others
             .iter()
@@ -394,18 +454,22 @@ fn column(app: &A, s: &State, key: &str, lane: &Lane) -> gtk::Box {
                 None => whole.len(),
             }
         };
-        a.act(a.store.move_task(id, lane_id.clone(), index as u32));
-        true
+        let change = row_change(source, row.clone());
+        a.act(a.store.move_task_to_swimlane(id, lane_id.clone(), index as u32, change)).is_some()
     });
-    let enter = column.clone();
-    drop.connect_enter(move |_, _, _| {
-        enter.add_css_class("ob-drop");
+    drop.connect_enter(|drop, _, _| {
+        if let Some(cell) = drop.widget() {
+            cell.add_css_class("ob-drop");
+        }
         gdk::DragAction::MOVE
     });
-    let leave = column.clone();
-    drop.connect_leave(move |_| leave.remove_css_class("ob-drop"));
+    drop.connect_leave(|drop| {
+        if let Some(cell) = drop.widget() {
+            cell.remove_css_class("ob-drop");
+        }
+    });
     column.add_controller(drop);
-    column
+    cards
 }
 
 fn check(list: &gtk::Box, text: &str, on: bool) -> gtk::CheckButton {
@@ -423,9 +487,15 @@ fn picker(list: &gtk::Box, options: &[&str], selected: usize) -> gtk::DropDown {
 }
 
 /// A toolbar button that opens `list`; `apply` runs when it closes, so several ticks are one redraw.
-fn menu_of(icon: &'static str, tip: &str, on: bool, list: &gtk::Box, apply: impl Fn() + 'static) -> gtk::MenuButton {
+fn menu_of(
+    icon: &'static str,
+    tip: &str,
+    on: bool,
+    child: &impl IsA<gtk::Widget>,
+    apply: impl Fn() + 'static,
+) -> gtk::MenuButton {
     let pop = gtk::Popover::new();
-    pop.set_child(Some(list));
+    pop.set_child(Some(child));
     pop.connect_closed(move |_| apply());
     let button = gtk::MenuButton::new();
     button.set_child(Some(&ui::icon(icon)));
@@ -442,19 +512,19 @@ fn menu_of(icon: &'static str, tip: &str, on: bool, list: &gtk::Box, apply: impl
 /// Filters: type, priority, labels, module.
 fn filter_menu(app: &A, s: &State) -> gtk::MenuButton {
     let list = ui::vbox(2);
-    list.append(&ui::lbl("Type", "section"));
+    list.append(&ui::lbl(tr!("Type"), "section"));
     let kinds: Vec<_> =
         ui::KINDS.iter().map(|k| (*k, check(&list, ui::kind_title(*k), s.filter.kinds.contains(k)))).collect();
-    list.append(&ui::lbl("Priority", "section"));
+    list.append(&ui::lbl(tr!("Priority"), "section"));
     let priorities: Vec<_> =
         ui::PRIOS.iter().map(|p| (*p, check(&list, ui::prio_title(*p), s.filter.priorities.contains(p)))).collect();
     if !s.labels.is_empty() {
-        list.append(&ui::lbl("Labels", "section"));
+        list.append(&ui::lbl(tr!("Labels"), "section"));
     }
     let labels: Vec<_> =
         s.labels.iter().map(|l| (l.id.clone(), check(&list, &l.name, s.filter.labels.contains(&l.id)))).collect();
-    list.append(&ui::lbl("Module", "section"));
-    let mut names = vec!["Any"];
+    list.append(&ui::lbl(tr!("Module"), "section"));
+    let mut names = vec![tr!("Any")];
     names.extend(s.modules.iter().map(|m| m.name.as_str()));
     let at = s.modules.iter().position(|m| Some(&m.id) == s.filter.module.as_ref()).map(|i| i + 1).unwrap_or(0);
     let module = picker(&list, &names, at);
@@ -468,15 +538,25 @@ fn filter_menu(app: &A, s: &State) -> gtk::MenuButton {
         .chain(labels.iter().map(|(_, c)| c.clone()))
         .collect();
     let any = module.clone();
-    let clear = ui::text_button("Clear filters", "pill", move || {
+    let clear = ui::text_button(tr!("Clear filters"), "pill", move || {
         boxes.iter().for_each(|c| c.set_active(false));
         any.set_selected(0);
     });
     clear.set_margin_top(8);
     list.append(&clear);
 
+    // A project can have many labels; keep the menu scrollable so it still fits on screen.
+    let max_height = (app.win.height() * 7 / 10).clamp(360, 640);
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .propagate_natural_height(true)
+        .max_content_height(max_height)
+        .child(&list)
+        .build();
+
     let a = app.clone();
-    menu_of("filter", "Filters", s.filter.active(), &list, move || {
+    menu_of("filter", tr!("Filters"), s.filter.active(), &scroller, move || {
         let filter = Filter {
             kinds: kinds.iter().filter(|(_, c)| c.is_active()).map(|(k, _)| *k).collect(),
             priorities: priorities.iter().filter(|(_, c)| c.is_active()).map(|(p, _)| *p).collect(),
@@ -493,44 +573,48 @@ fn filter_menu(app: &A, s: &State) -> gtk::MenuButton {
 /// Display: what cards show, the backlog column, density, and how far back Done lanes go.
 fn display_menu(app: &A, s: &State) -> gtk::MenuButton {
     let list = ui::vbox(2);
-    list.append(&ui::lbl("Show on cards", "section"));
-    let show: Vec<gtk::CheckButton> = ["ID", "Priority", "Due date", "Labels", "Module"]
+    list.append(&ui::lbl(tr!("Show on cards"), "section"));
+    let show: Vec<gtk::CheckButton> = ["ID", tr!("Priority"), tr!("Due date"), tr!("Labels"), tr!("Module")]
         .iter()
         .zip(s.show)
         .map(|(title, on)| check(&list, title, on))
         .collect();
-    let backlog = check(&list, "Backlog column", s.backlog_column);
+    let backlog = check(&list, tr!("Backlog column"), s.backlog_column);
     backlog.set_margin_top(8);
-    list.append(&ui::lbl("Cards", "section"));
-    let cards = picker(&list, &["Liquid Glass", "Solid"], s.solid as usize);
-    list.append(&ui::lbl("Density", "section"));
-    let density = picker(&list, &["Comfortable", "Compact"], s.dense as usize);
-    list.append(&ui::lbl("Done lanes show", "section"));
+    list.append(&ui::lbl(tr!("Swimlanes"), "section"));
+    let groups =
+        picker(&list, &[tr!("None" as "swimlanes"), tr!("Module"), tr!("Priority"), tr!("Label")], s.swimlanes);
+    list.append(&ui::lbl(tr!("Cards"), "section"));
+    let cards = picker(&list, &["Liquid Glass", tr!("Solid")], s.solid as usize);
+    list.append(&ui::lbl(tr!("Density"), "section"));
+    let density = picker(&list, &[tr!("Comfortable"), tr!("Compact")], s.dense as usize);
+    list.append(&ui::lbl(tr!("Done lanes show"), "section"));
     const DAYS: [i64; 3] = [7, 30, 0];
     let done = picker(
         &list,
-        &["Last 7 days", "Last 30 days", "All work items"],
+        &[tr!("Last 7 days"), tr!("Last 30 days"), tr!("All work items")],
         DAYS.iter().position(|d| *d == s.done_days).unwrap_or(1),
     );
     let a = app.clone();
-    menu_of("sliders", "Display options", false, &list, move || {
+    menu_of("sliders", tr!("Display options"), false, &list, move || {
         let mut flags = [true; 5];
         show.iter().zip(flags.iter_mut()).for_each(|(c, on)| *on = c.is_active());
         let new = (
             flags,
             backlog.is_active(),
+            groups.selected() as usize,
             density.selected() == 1,
             cards.selected() == 1,
             DAYS[(done.selected() as usize).min(2)],
         );
         let old = {
             let s = a.st.borrow();
-            (s.show, s.backlog_column, s.dense, s.solid, s.done_days)
+            (s.show, s.backlog_column, s.swimlanes, s.dense, s.solid, s.done_days)
         };
         if new != old {
             {
                 let mut s = a.st.borrow_mut();
-                (s.show, s.backlog_column, s.dense, s.solid, s.done_days) = new;
+                (s.show, s.backlog_column, s.swimlanes, s.dense, s.solid, s.done_days) = new;
             }
             a.save_settings();
             a.refresh();
@@ -546,9 +630,9 @@ fn items_bar(app: &A, s: &State) -> gtk::Box {
         let row = ui::hbox(6);
         row.append(&ui::lbl(&module.name, ""));
         row.append(&ui::glyph(Glyph::Icon("close"), 12));
-        trailing.push(ui::button(&row, "pill on", "Show every work item", move || a.go(View::Items)).upcast());
+        trailing.push(ui::button(&row, "pill on", tr!("Show every work item"), move || a.go(View::Items)).upcast());
     }
-    for (list, icon, title) in [(false, "kanban", "Kanban"), (true, "list", "List")] {
+    for (list, icon, title) in [(false, "kanban", tr!("Kanban")), (true, "list", tr!("List"))] {
         let a = app.clone();
         let row = ui::hbox(6);
         row.append(&ui::icon(icon));
@@ -561,13 +645,139 @@ fn items_bar(app: &A, s: &State) -> gtk::Box {
     trailing.push(filter_menu(app, s).upcast());
     trailing.push(display_menu(app, s).upcast());
     let a = app.clone();
-    trailing.push(ui::text_button("Add work item", "pill primary", move || dialogs::new_task(&a, None)).upcast());
+    trailing.push(ui::text_button(tr!("Add work item"), "pill primary", move || dialogs::new_task(&a, None)).upcast());
     let hidden = |l: &&Lane| !s.list && !s.backlog_column && l.status == TaskStatus::Backlog;
     let count = s.lanes.iter().filter(|l| !hidden(l)).map(|lane| shown(s, lane).len()).sum();
-    bar("layers", "Work items", count, trailing)
+    bar("layers", tr!("Work items"), count, trailing)
+}
+
+// A multi-label card can occur in several rows. Replace only the label it was dragged from.
+fn row_change(source: Option<SwimlaneMove>, mut target: Option<SwimlaneMove>) -> Option<SwimlaneMove> {
+    if source == target {
+        return None;
+    }
+    if let (Some(SwimlaneMove::Label { to_label_id, .. }), Some(SwimlaneMove::Label { from_label_id, .. })) =
+        (source, &mut target)
+    {
+        *from_label_id = to_label_id;
+    }
+    target
+}
+
+#[test]
+fn dragging_between_labels_replaces_only_the_source_label() {
+    let label = |id: &str| Some(SwimlaneMove::Label { from_label_id: None, to_label_id: Some(id.into()) });
+    assert_eq!(row_change(label("a"), label("a")), None);
+    assert_eq!(
+        row_change(label("a"), label("b")),
+        Some(SwimlaneMove::Label { from_label_id: Some("a".into()), to_label_id: Some("b".into()) })
+    );
+}
+
+fn swimlanes(s: &State) -> Vec<(String, SwimlaneMove)> {
+    use SwimlaneMove::*;
+    match s.swimlanes {
+        1 => s
+            .modules
+            .iter()
+            .map(|m| (m.name.clone(), Module { module_id: Some(m.id.clone()) }))
+            .chain([(tr!("No module").into(), Module { module_id: None })])
+            .collect(),
+        2 => ui::PRIOS.into_iter().map(|priority| (ui::prio_title(priority).into(), Priority { priority })).collect(),
+        3 => s
+            .labels
+            .iter()
+            .map(|l| (l.name.clone(), Label { from_label_id: None, to_label_id: Some(l.id.clone()) }))
+            .chain([(tr!("No label").into(), Label { from_label_id: None, to_label_id: None })])
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn in_row(task: &TaskItem, row: &SwimlaneMove) -> bool {
+    match row {
+        SwimlaneMove::Module { module_id } => task.module_id == *module_id,
+        SwimlaneMove::Priority { priority } => task.priority == *priority,
+        SwimlaneMove::Label { to_label_id: Some(id), .. } => task.label_ids.contains(id),
+        SwimlaneMove::Label { to_label_id: None, .. } => task.label_ids.is_empty(),
+    }
+}
+
+fn grouped_board(app: &A, s: &State, project: &Project) -> gtk::Widget {
+    let lanes: Vec<_> = s
+        .lanes
+        .iter()
+        .filter(|l| s.backlog_column || l.status != TaskStatus::Backlog)
+        .map(|lane| (lane, shown(s, lane)))
+        .collect();
+    let content = ui::vbox(12);
+    content.set_margin_top(14);
+    content.set_margin_start(14);
+    content.set_margin_end(14);
+    let headers = ui::hbox(14);
+    headers.set_homogeneous(true);
+    for (lane, tasks) in &lanes {
+        let (a, id) = (app.clone(), lane.id.clone());
+        let header = lane_header(app, s, lane, tasks.len(), move || dialogs::new_task(&a, Some(id.clone())));
+        header.set_width_request(304);
+        headers.append(&header);
+    }
+    content.append(&headers);
+    let rows = ui::vbox(12);
+    rows.set_margin_bottom(14);
+    for (title, row) in swimlanes(s) {
+        let cells = ui::hbox(14);
+        cells.set_homogeneous(true);
+        let mut count = 0;
+        for (lane, tasks) in &lanes {
+            let visible: Vec<_> = tasks.iter().copied().filter(|task| in_row(task, &row)).collect();
+            count += visible.len();
+            let cell = ui::vbox(0);
+            cell.add_css_class("ob-lane");
+            cell.set_size_request(304, 52);
+            if visible.is_empty() {
+                cell.append(&ui::lbl(tr!("Empty"), "dim small"));
+            }
+            cell.append(&lane_cards(app, s, &project.key, lane, &visible, &cell, Some(row.clone())));
+            cells.append(&cell);
+        }
+        cells.set_margin_top(6);
+        let key = (project.id.clone(), row);
+        let expander = gtk::Expander::new(None);
+        let label = ui::hbox(8);
+        label.append(&ui::lbl(&title, "strong"));
+        label.append(&ui::lbl(&count.to_string(), "count"));
+        expander.set_label_widget(Some(&label));
+        expander.set_child(Some(&cells));
+        expander.set_expanded(!s.collapsed_rows.contains(&key));
+        let weak = Rc::downgrade(app);
+        expander.connect_expanded_notify(move |expander| {
+            if let Some(a) = weak.upgrade() {
+                let mut s = a.st.borrow_mut();
+                if expander.is_expanded() {
+                    s.collapsed_rows.retain(|item| item != &key);
+                } else {
+                    s.collapsed_rows.push(key.clone());
+                }
+            }
+        });
+        rows.append(&expander);
+    }
+    let vertical = scrolled(app, "swimlanes", &rows);
+    vertical.set_vexpand(true);
+    content.append(&vertical);
+    gtk::ScrolledWindow::builder()
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .hadjustment(&app.adjustment("board"))
+        .child(&content)
+        .build()
+        .upcast()
 }
 
 fn board(app: &A, s: &State, project: &Project) -> gtk::Widget {
+    if s.swimlanes != 0 {
+        return grouped_board(app, s, project);
+    }
     let lanes = ui::hbox(14);
     lanes.set_margin_top(14);
     lanes.set_margin_bottom(14);
@@ -623,7 +833,7 @@ fn list(app: &A, s: &State, project: &Project) -> gtk::Widget {
         head.append(&ui::lbl(&tasks.len().to_string(), "dim small"));
         head.append(&ui::spacer());
         let (a, lane_id) = (app.clone(), lane.id.clone());
-        head.append(&ui::button(&ui::icon("plus"), "bare", "New work item here", move || {
+        head.append(&ui::button(&ui::icon("plus"), "bare", tr!("New work item here"), move || {
             dialogs::new_task(&a, Some(lane_id.clone()))
         }));
         body.append(&head);
@@ -658,21 +868,21 @@ fn home(app: &A, s: &State) -> gtk::Widget {
     body.set_margin_end(if s.compact { 20 } else { 48 });
     let now = glib::DateTime::now_local().ok();
     let greeting = match now.as_ref().map(|n| n.hour()).unwrap_or(12) {
-        5..12 => "Good morning",
-        12..18 => "Good afternoon",
-        _ => "Good evening",
+        5..12 => tr!("Good morning"),
+        12..18 => tr!("Good afternoon"),
+        _ => tr!("Good evening"),
     };
     let title = ui::vbox(2);
     title.append(&ui::lbl(greeting, "h1"));
-    let date = now.and_then(|n| n.format("%A, %B %-d, %Y").ok()).map(|d| d.to_string()).unwrap_or_default();
+    let date = now.map(|now| ui::long_day(&now)).unwrap_or_default();
     title.append(&ui::lbl(&date, "dim"));
     body.append(&title);
 
-    let (today, week) = (ui::today(), ui::day_from_today(7));
+    let (today, week) = (ui::today(), ui::end_of_this_week());
     let all: Vec<(Project, Vec<TaskItem>)> =
         s.projects.iter().map(|p| (p.clone(), app.store.tasks(p.id.clone()).unwrap_or_default())).collect();
     let (overdue, due_week, doing) =
-        (block("alert", "Overdue"), block("calendar", "Due this week"), block("half", "In progress"));
+        (block("alert", tr!("Overdue")), block("calendar", tr!("Due this week")), block("half", tr!("In progress")));
     let mut counts = [0, 0, 0];
     for (project, tasks) in &all {
         for task in tasks {
@@ -695,7 +905,7 @@ fn home(app: &A, s: &State) -> gtk::Widget {
     }
     for (count, target) in counts.into_iter().zip([&overdue, &due_week, &doing]) {
         if count == 0 {
-            target.append(&ui::lbl("Nothing here.", "dim"));
+            target.append(&ui::lbl(tr!("Nothing here."), "dim"));
         }
     }
     let top = gtk::Box::new(if s.compact { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }, 20);
@@ -705,7 +915,7 @@ fn home(app: &A, s: &State) -> gtk::Widget {
     body.append(&top);
     body.append(&doing);
 
-    let projects = block("layers", "Projects");
+    let projects = block("layers", tr!("Projects"));
     let mut row = ui::hbox(14);
     for (index, (project, tasks)) in all.iter().enumerate() {
         if index > 0 && index % 3 == 0 {
@@ -726,7 +936,7 @@ fn home(app: &A, s: &State) -> gtk::Widget {
         tile.append(&name);
         tile.append(&progress(done, tasks.len()));
         let numbers = ui::hbox(0);
-        numbers.append(&ui::lbl(&format!("{} open", tasks.len() - done), "dim small"));
+        numbers.append(&ui::lbl(&tr!("{0} open", tasks.len() - done), "dim small"));
         numbers.append(&ui::spacer());
         numbers.append(&ui::lbl(&percent(done, tasks.len()), "dim small"));
         tile.append(&numbers);
@@ -737,7 +947,7 @@ fn home(app: &A, s: &State) -> gtk::Widget {
     projects.append(&row);
     if all.is_empty() {
         let a = app.clone();
-        let create = ui::text_button("New project", "pill primary", move || dialogs::edit_project(&a, None));
+        let create = ui::text_button(tr!("New project"), "pill primary", move || dialogs::edit_project(&a, None));
         create.set_halign(gtk::Align::Start);
         projects.append(&create);
     }
@@ -752,10 +962,10 @@ fn welcome(app: &A) -> gtk::Box {
     body.set_valign(gtk::Align::Center);
     body.set_halign(gtk::Align::Center);
     body.set_vexpand(true);
-    body.append(&ui::lbl("No projects yet", "h1"));
-    body.append(&ui::lbl("A project holds a board, its modules, and its labels.", "dim"));
+    body.append(&ui::lbl(tr!("No projects yet"), "h1"));
+    body.append(&ui::lbl(tr!("A project holds a board, its modules, and its labels."), "dim"));
     let a = app.clone();
-    let create = ui::text_button("New project", "pill primary", move || dialogs::edit_project(&a, None));
+    let create = ui::text_button(tr!("New project"), "pill primary", move || dialogs::edit_project(&a, None));
     create.set_halign(gtk::Align::Center);
     body.append(&create);
     body
@@ -774,7 +984,7 @@ fn overview(s: &State) -> gtk::Widget {
     let body = padded();
     let done = s.tasks.iter().filter(|t| t.status == TaskStatus::Done).count();
     let today = ui::today();
-    let summary = block("grid", "Progress");
+    let summary = block("grid", tr!("Progress"));
     let numbers = ui::hbox(10);
     let bar = progress(done, s.tasks.len());
     bar.set_hexpand(true);
@@ -782,8 +992,8 @@ fn overview(s: &State) -> gtk::Widget {
     numbers.append(&ui::lbl(&percent(done, s.tasks.len()), "strong"));
     summary.append(&numbers);
     summary.append(&ui::lbl(
-        &format!(
-            "{} open, {} done, {} overdue",
+        &tr!(
+            "{0} open, {1} done, {2} overdue",
             s.tasks.len() - done,
             done,
             s.tasks.iter().filter(|t| is_overdue(t, &today)).count()
@@ -792,7 +1002,7 @@ fn overview(s: &State) -> gtk::Widget {
     ));
     body.append(&summary);
 
-    let lanes = block("kanban", "Lanes");
+    let lanes = block("kanban", tr!("Lanes"));
     for lane in &s.lanes {
         let count = s.tasks.iter().filter(|t| t.lane_id == lane.id).count();
         let row = ui::hbox(10);
@@ -817,7 +1027,7 @@ fn overview(s: &State) -> gtk::Widget {
 fn modules(app: &A, s: &State) -> gtk::Widget {
     let body = padded();
     if s.modules.is_empty() {
-        body.append(&ui::lbl("A module groups work items into a larger piece of work.", "dim"));
+        body.append(&ui::lbl(tr!("A module groups work items into a larger piece of work."), "dim"));
     }
     for module in &s.modules {
         let tasks: Vec<&TaskItem> = s.tasks.iter().filter(|t| t.module_id.as_ref() == Some(&module.id)).collect();
@@ -829,17 +1039,17 @@ fn modules(app: &A, s: &State) -> gtk::Widget {
         head.append(&ui::lbl(&module.name, "strong"));
         head.append(&ui::lbl(&module.description, "dim"));
         head.append(&ui::spacer());
-        head.append(&ui::lbl(&format!("{} open", tasks.len() - done), "dim small"));
+        head.append(&ui::lbl(&tr!("{0} open", tasks.len() - done), "dim small"));
 
         let pinned = s.pins.iter().any(|p| p.kind == PinKind::Module && p.item_id == module.id);
         let mut items = Vec::new();
         let (a, id) = (app.clone(), module.id.clone());
-        items.push(ui::item("Show work items", move || a.show_items(Filter::module(&id))));
+        items.push(ui::item(tr!("Show work items"), move || a.show_items(Filter::module(&id))));
         let (a, id) = (app.clone(), module.id.clone());
-        items.push(ui::item(if pinned { "Unpin" } else { "Pin to sidebar" }, move || {
+        items.push(ui::item(if pinned { tr!("Unpin") } else { tr!("Pin to sidebar") }, move || {
             a.toggle_pin(PinKind::Module, &id, pinned)
         }));
-        for (title, describe) in [("Rename…", false), ("Description…", true)] {
+        for (title, describe) in [(tr!("Rename…"), false), (tr!("Description…"), true)] {
             let (a, m) = (app.clone(), module.clone());
             items.push(ui::item(title, move || {
                 let (b, m) = (a.clone(), m.clone());
@@ -856,19 +1066,19 @@ fn modules(app: &A, s: &State) -> gtk::Widget {
             }));
         }
         let (a, id, name) = (app.clone(), module.id.clone(), module.name.clone());
-        items.push(ui::item("Delete…", move || {
+        items.push(ui::item(tr!("Delete…"), move || {
             let (b, id) = (a.clone(), id.clone());
             dialogs::confirm(
                 &a,
-                &format!("Delete the module “{name}”?"),
-                "Its work items stay.",
-                "Delete",
+                &tr!("Delete the module “{0}”?", name),
+                tr!("Its work items stay."),
+                tr!("Delete"),
                 move || {
                     b.act(b.store.delete_module(id.clone()));
                 },
             );
         }));
-        head.append(&ui::menu_button(&ui::icon("dots"), "Module", items));
+        head.append(&ui::menu_button(&ui::icon("dots"), tr!("Module"), items));
         card.append(&head);
         card.append(&progress(done, tasks.len()));
         body.append(&card);
@@ -879,7 +1089,7 @@ fn modules(app: &A, s: &State) -> gtk::Widget {
 fn labels(app: &A, s: &State) -> gtk::Widget {
     let body = padded();
     if s.labels.is_empty() {
-        body.append(&ui::lbl("Labels mark work items across the board.", "dim"));
+        body.append(&ui::lbl(tr!("Labels mark work items across the board."), "dim"));
     }
     for label in &s.labels {
         let count = s.tasks.iter().filter(|t| t.label_ids.contains(&label.id)).count();
@@ -888,37 +1098,35 @@ fn labels(app: &A, s: &State) -> gtk::Widget {
         row.append(&ui::glyph(Glyph::Dot(Rgb::token(&label.color)), 14));
         row.append(&ui::lbl(&label.name, "strong"));
         row.append(&ui::spacer());
-        row.append(&ui::lbl(&format!("{count} work items"), "dim small"));
+        row.append(&ui::lbl(&plural!(count, "{0} work item", "{0} work items"), "dim small"));
         let mut items = Vec::new();
         let (a, l) = (app.clone(), label.clone());
-        items.push(ui::item("Rename…", move || {
+        items.push(ui::item(tr!("Rename…"), move || {
             let (b, l) = (a.clone(), l.clone());
-            dialogs::prompt(&a, "Rename label", &l.name.clone(), move |name| {
+            dialogs::prompt(&a, tr!("Rename label"), &l.name.clone(), move |name| {
                 b.act(b.store.update_label(openboard_core::TaskLabel { name, ..l.clone() }));
             });
         }));
         for token in ui::TOKENS.iter().filter(|token| **token != label.color) {
             let (a, l) = (app.clone(), label.clone());
-            let mut title = token.to_string();
-            title[..1].make_ascii_uppercase();
-            items.push(ui::item(&title, move || {
+            items.push(ui::item(ui::color_title(token), move || {
                 a.act(a.store.update_label(openboard_core::TaskLabel { color: token.to_string(), ..l.clone() }));
             }));
         }
         let (a, id, name) = (app.clone(), label.id.clone(), label.name.clone());
-        items.push(ui::item("Delete…", move || {
+        items.push(ui::item(tr!("Delete…"), move || {
             let (b, id) = (a.clone(), id.clone());
             dialogs::confirm(
                 &a,
-                &format!("Delete the label “{name}”?"),
-                "Work items lose it.",
-                "Delete",
+                &tr!("Delete the label “{0}”?", name),
+                tr!("Work items lose it."),
+                tr!("Delete"),
                 move || {
                     b.act(b.store.delete_label(id.clone()));
                 },
             );
         }));
-        row.append(&ui::menu_button(&ui::icon("dots"), "Label", items));
+        row.append(&ui::menu_button(&ui::icon("dots"), tr!("Label"), items));
         body.append(&row);
     }
     scrolled(app, "labels", &body)
@@ -928,7 +1136,7 @@ fn archived(app: &A, project: &Project) -> gtk::Widget {
     let body = padded();
     let tasks = app.store.archived_tasks(project.id.clone()).unwrap_or_default();
     if tasks.is_empty() {
-        body.append(&ui::lbl("No archived work items.", "dim"));
+        body.append(&ui::lbl(tr!("No archived work items."), "dim"));
     }
     for task in &tasks {
         let row = ui::hbox(10);
@@ -939,15 +1147,21 @@ fn archived(app: &A, project: &Project) -> gtk::Widget {
         title.set_hexpand(true);
         row.append(&title);
         let (a, id) = (app.clone(), task.id.clone());
-        row.append(&ui::text_button("Restore", "pill", move || {
+        row.append(&ui::text_button(tr!("Restore"), "pill", move || {
             a.act(a.store.restore_task(id.clone()));
         }));
         let (a, id, name) = (app.clone(), task.id.clone(), task.title.clone());
-        row.append(&ui::text_button("Delete…", "pill", move || {
+        row.append(&ui::text_button(tr!("Delete…"), "pill", move || {
             let (b, id) = (a.clone(), id.clone());
-            dialogs::confirm(&a, &format!("Delete “{name}”?"), "This can't be undone.", "Delete", move || {
-                b.act(b.store.delete_task(id.clone()));
-            });
+            dialogs::confirm(
+                &a,
+                &tr!("Delete “{0}”?", name),
+                tr!("This can't be undone."),
+                tr!("Delete"),
+                move || {
+                    b.act(b.store.delete_task(id.clone()));
+                },
+            );
         }));
         body.append(&row);
     }
